@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useCallback, useMemo } from "react"
+import React, { useState, useCallback, useMemo, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -15,7 +15,18 @@ import {
   ClipboardList,
   Users,
   BarChart3,
+  Save,
+  FileClock,
+  Trash2,
 } from "lucide-react"
+import {
+  loadDraft,
+  saveDraft,
+  clearDraft,
+  draftHasContent,
+  formatDraftDate,
+  type EvaluationDraft,
+} from "@/lib/evaluation-draft"
 import { Step1DatosBasicos, type DatosBasicosData } from "@/components/wizard-steps/step1-datos-basicos"
 import { Step2Ead3, type Ead3Respuestas } from "@/components/wizard-steps/step2-ead3"
 import { Step3Ecpp, type EcppRespuestas } from "@/components/wizard-steps/step3-ecpp"
@@ -36,6 +47,31 @@ const STEPS = [
   { id: 4, title: "Resultados", icon: BarChart3 },
 ]
 
+function crearDatosBasicosVacios(): DatosBasicosData {
+  const hoy = new Date().toISOString().split("T")[0]
+  return {
+    departamento: "",
+    distrito: "",
+    nombre_edi: "",
+    tipo_grupo: "",
+    fecha_recoleccion: hoy,
+    evaluador_id: "",
+    nombre_nino: "",
+    cedula_nino: "",
+    id_nino: "",
+    sexo: "",
+    fecha_nacimiento: "",
+    edad_meses: 0,
+    rango_etario: "",
+    asistencia_edi: "",
+    id_cuidador: "",
+    parentesco: "",
+    edad_cuidador: 0,
+    nivel_educativo: "",
+    acepta_consentimiento: false,
+  }
+}
+
 export function EvaluationWizard() {
   const router = useRouter()
   const [currentStep, setCurrentStep] = useState(1)
@@ -43,36 +79,92 @@ export function EvaluationWizard() {
   const [adjuntos, setAdjuntos] = useState<UploadedFile[]>([])
 
   // Step 1: Datos basicos
-  const [datosBasicos, setDatosBasicos] = useState<DatosBasicosData>(() => {
-    const hoy = new Date().toISOString().split("T")[0]
-    return {
-      departamento: "",
-      distrito: "",
-      nombre_edi: "",
-      tipo_grupo: "",
-      fecha_recoleccion: hoy,
-      evaluador_id: "",
-      nombre_nino: "",
-      cedula_nino: "",
-      id_nino: "",
-      sexo: "",
-      fecha_nacimiento: "",
-      edad_meses: 0,
-      rango_etario: "",
-      asistencia_edi: "",
-      id_cuidador: "",
-      parentesco: "",
-      edad_cuidador: 0,
-      nivel_educativo: "",
-      acepta_consentimiento: false,
-    }
-  })
+  const [datosBasicos, setDatosBasicos] = useState<DatosBasicosData>(crearDatosBasicosVacios)
 
   // Step 2: EAD-3 respuestas
   const [ead3Respuestas, setEad3Respuestas] = useState<Ead3Respuestas>({})
 
   // Step 3: ECPP-P respuestas
   const [ecppRespuestas, setEcppRespuestas] = useState<EcppRespuestas>({})
+
+  // Borrador: se guarda automaticamente en este dispositivo mientras se completa el formulario.
+  // draftReady = false mientras hay un borrador pendiente de decidir (continuar / descartar),
+  // para no sobrescribirlo con el formulario vacio.
+  const [draftReady, setDraftReady] = useState(false)
+  const [pendingDraft, setPendingDraft] = useState<EvaluationDraft | null>(null)
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null)
+
+  useEffect(() => {
+    const draft = loadDraft()
+    if (draft && draftHasContent(draft)) {
+      setPendingDraft(draft)
+    } else {
+      setDraftReady(true)
+    }
+  }, [])
+
+  const draftData = useMemo(
+    () => ({ currentStep, datosBasicos, ead3Respuestas, ecppRespuestas, adjuntos }),
+    [currentStep, datosBasicos, ead3Respuestas, ecppRespuestas, adjuntos],
+  )
+
+  useEffect(() => {
+    if (!draftReady || loading) return
+    const timer = window.setTimeout(() => {
+      if (draftHasContent(draftData)) {
+        const savedAt = saveDraft(draftData)
+        if (savedAt) setLastSavedAt(savedAt)
+      }
+    }, 600)
+    return () => window.clearTimeout(timer)
+  }, [draftData, draftReady, loading])
+
+  const handleRestoreDraft = () => {
+    if (!pendingDraft) return
+    setDatosBasicos({ ...crearDatosBasicosVacios(), ...pendingDraft.datosBasicos })
+    setEad3Respuestas(pendingDraft.ead3Respuestas || {})
+    setEcppRespuestas(pendingDraft.ecppRespuestas || {})
+    setAdjuntos(pendingDraft.adjuntos || [])
+    setCurrentStep(Math.min(Math.max(pendingDraft.currentStep || 1, 1), STEPS.length))
+    setLastSavedAt(pendingDraft.savedAt)
+    setPendingDraft(null)
+    setDraftReady(true)
+    toast.success("Borrador recuperado")
+  }
+
+  const handleDiscardDraft = () => {
+    if (!window.confirm("¿Descartar el borrador? Se perderán los datos cargados.")) return
+    clearDraft()
+    setPendingDraft(null)
+    setLastSavedAt(null)
+    setDraftReady(true)
+  }
+
+  const handleSaveDraftNow = () => {
+    if (!draftHasContent(draftData)) {
+      toast.error("Todavía no hay datos para guardar en el borrador.")
+      return
+    }
+    const savedAt = saveDraft(draftData)
+    if (savedAt) {
+      setLastSavedAt(savedAt)
+      toast.success("Borrador guardado. Puede cerrar y continuar después en este dispositivo.")
+    } else {
+      toast.error("No se pudo guardar el borrador en este navegador.")
+    }
+  }
+
+  const handleNewEvaluation = () => {
+    if (!window.confirm("¿Empezar una evaluación nueva? Se borrará el borrador actual.")) return
+    clearDraft()
+    setDatosBasicos(crearDatosBasicosVacios())
+    setEad3Respuestas({})
+    setEcppRespuestas({})
+    setAdjuntos([])
+    setCurrentStep(1)
+    setLastSavedAt(null)
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
 
   // Get EAD items based on child's age
   const eadItems = useMemo(() => {
@@ -232,6 +324,8 @@ export function EvaluationWizard() {
         throw new Error(data.error || "Error al guardar")
       }
 
+      clearDraft()
+      setDraftReady(false)
       toast.success("Evaluación guardada exitosamente")
       router.push("/datos")
     } catch (error) {
@@ -245,6 +339,37 @@ export function EvaluationWizard() {
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Borrador pendiente */}
+      {pendingDraft && (
+        <Card className="border-primary/40 bg-primary/5">
+          <CardContent className="flex flex-col gap-4 pt-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <FileClock className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+              <div>
+                <p className="font-medium">Tiene una evaluación sin terminar</p>
+                <p className="text-sm text-muted-foreground">
+                  {pendingDraft.datosBasicos.nombre_nino
+                    ? `${pendingDraft.datosBasicos.nombre_nino} · `
+                    : ""}
+                  Paso {pendingDraft.currentStep} de {STEPS.length} · guardado el{" "}
+                  {formatDraftDate(pendingDraft.savedAt)}
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={handleDiscardDraft} className="gap-2">
+                <Trash2 className="h-4 w-4" />
+                Descartar
+              </Button>
+              <Button type="button" onClick={handleRestoreDraft} className="gap-2">
+                <ChevronRight className="h-4 w-4" />
+                Continuar borrador
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Progress indicator */}
       <Card>
         <CardContent className="pt-6">
@@ -279,9 +404,46 @@ export function EvaluationWizard() {
               )
             })}
           </div>
+          {!pendingDraft && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+              <span className="text-xs text-muted-foreground">
+                {lastSavedAt
+                  ? `Borrador guardado automáticamente · ${formatDraftDate(lastSavedAt)}`
+                  : "Los datos se guardan como borrador en este dispositivo mientras completa el formulario."}
+              </span>
+              <div className="flex gap-2">
+                {lastSavedAt && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleNewEvaluation}
+                    disabled={loading}
+                    className="gap-1 text-muted-foreground"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Empezar de nuevo
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSaveDraftNow}
+                  disabled={loading}
+                  className="gap-1"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Guardar borrador
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
+      {!pendingDraft && (
+      <>
       {/* Step content */}
       <div className="min-h-[400px]">
         {currentStep === 1 && (
@@ -361,6 +523,8 @@ export function EvaluationWizard() {
           </Button>
         )}
       </div>
+      </>
+      )}
     </div>
   )
 }
