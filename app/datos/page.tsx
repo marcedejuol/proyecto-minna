@@ -7,9 +7,10 @@ import { DatosFilters, type Filters } from "@/components/datos-filters"
 import { DatosTable } from "@/components/datos-table"
 import { DatosCharts } from "@/components/datos-charts"
 import { DatosAdjuntos } from "@/components/datos-adjuntos"
+import { DatosExport } from "@/components/datos-export"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
-import { Loader2, Table2, BarChart3, Paperclip } from "lucide-react"
+import { Loader2, Table2, BarChart3, Paperclip, Download } from "lucide-react"
 
 const emptyFilters: Filters = {
   departamento: "",
@@ -100,7 +101,7 @@ export default function DatosPage() {
             </div>
           ) : (
             <Tabs defaultValue="charts" className="w-full">
-              <TabsList className="mb-4">
+              <TabsList className="mb-4 h-auto flex-wrap justify-start">
                 <TabsTrigger value="charts" className="flex items-center gap-2">
                   <BarChart3 className="h-4 w-4" />
                   Graficos
@@ -113,6 +114,10 @@ export default function DatosPage() {
                   <Paperclip className="h-4 w-4" />
                   Adjuntos
                 </TabsTrigger>
+                <TabsTrigger value="export" className="flex items-center gap-2">
+                  <Download className="h-4 w-4" />
+                  Exportar
+                </TabsTrigger>
               </TabsList>
               <TabsContent value="charts">
                 <DatosCharts data={registros} />
@@ -122,6 +127,12 @@ export default function DatosPage() {
               </TabsContent>
               <TabsContent value="adjuntos">
                 <DatosAdjuntos data={registros} />
+              </TabsContent>
+              <TabsContent value="export">
+                <DatosExport
+                  data={registros}
+                  activeFilters={Object.values(filters).filter(Boolean).length}
+                />
               </TabsContent>
             </Tabs>
           )}
